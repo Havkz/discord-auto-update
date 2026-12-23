@@ -1,7 +1,7 @@
 /**
  * @name DiscordAutoUpdate
  * @author Havkz
- * @version 1.0.0
+ * @version 1.0.1
  * @description Checks for Discord updates at startup and exits after a pending update finishes when you close to tray.
  * @website https://github.com/Havkz/discord-auto-update
  * @source https://github.com/Havkz/discord-auto-update/blob/main/DiscordAutoUpdate.plugin.js
@@ -45,15 +45,59 @@ module.exports = class DiscordAutoUpdate {
     stop() {
         if (this.bridge?.handle === this.onEvent) this.bridge.handle = null;
         this.hidden = false;
-        this.ready = false;
+        this.setReady(false);
+        this.removeButtonPatch?.();
+        this.removeButtonPatch = null;
+        this.refreshButton = null;
     }
 
     onEvent = (event) => {
         if (event === 'MAIN_WINDOW_HIDDEN') this.hidden = true;
-        else if (event === 'MAIN_WINDOW_FOCUS') this.hidden = false;
-        else this.ready = event === 'UPDATE_DOWNLOADED';
+        else if (event === 'MAIN_WINDOW_FOCUS') {
+            this.hidden = false;
+            if (this.ready && !this.removeButtonPatch) this.setReady(true);
+        }
+        else this.setReady(event === 'UPDATE_DOWNLOADED');
         if (this.hidden && this.ready && !this.closing) void this.finishClose();
     };
+
+    setReady(ready) {
+        const changed = this.ready !== ready;
+        this.ready = ready;
+        try {
+            if (ready && !this.removeButtonPatch) {
+                this.patchUpdateButton();
+                this.refreshButton?.();
+            } else if (changed) this.refreshButton?.();
+        } catch (error) {
+            console.warn(`[${ID}] Could not refresh the update button.`, error);
+        }
+    }
+
+    patchUpdateButton() {
+        const {ReactUtils, Patcher} = BdApi;
+        if (!ReactUtils?.getInternalInstance || !Patcher?.instead) return;
+        const chrome = document.querySelector('[data-window-chrome="true"]');
+        if (!chrome) return;
+        // The button is a private class mounted inside Discord's titlebar, even when it renders null.
+        const stack = [ReactUtils.getInternalInstance(chrome)?.child];
+        while (stack.length) {
+            const fiber = stack.pop();
+            if (!fiber) continue;
+            const instance = fiber.stateNode;
+            const prototype = fiber.type?.prototype;
+            const render = prototype?.render;
+            if (typeof render === 'function' && typeof instance?.forceUpdate === 'function' &&
+                typeof instance.doUpdate === 'function' && String(instance.doUpdate).includes('AUTO_UPDATER_QUIT_AND_INSTALL') &&
+                String(render).includes('UPDATE_MANUALLY')) {
+                this.removeButtonPatch = Patcher.instead(ID, prototype, 'render', (button, args, original) =>
+                    this.ready && button.props.mode === 'UPDATE_DOWNLOADED' ? null : original(...args));
+                if (this.removeButtonPatch) this.refreshButton = () => instance.forceUpdate();
+                return;
+            }
+            stack.push(fiber.sibling, fiber.child);
+        }
+    }
 
     restoreTray() {
         if (BdApi.Data.load(ID, RESTORE) !== true) return;
@@ -80,6 +124,7 @@ module.exports = class DiscordAutoUpdate {
             }
             await this.native.window.close();
         } catch (error) {
+            this.setReady(false);
             try { this.restoreTray(); } catch { /* Retry restoration on the next launch. */ }
             console.warn(`[${ID}] Could not quit after the update.`, error);
         } finally {

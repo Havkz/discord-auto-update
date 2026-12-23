@@ -12,7 +12,7 @@ A BetterDiscord plugin that asks Discord to check for updates at launch and lets
 
 ## How it works
 
-- The plugin requests one native update check when it loads. Discord handles scheduled checks and shows its usual update button.
+- The plugin requests one native update check when it loads. Discord handles scheduled checks. Once a native update is ready and the plugin takes over, it stops rendering the update button locally. Manual updates remain visible.
 - If you close to the tray, the native updater can finish in the background. Once Discord reports the update is ready, the plugin exits the client without relaunching it. Discord’s launcher applies the staged version on your next launch.
 - If there is no update, closing behaves as usual. If you quit Discord outright, the plugin cannot keep an unfinished download running. Manual installer prompts and web-only updates are not automated.
 

@@ -83,3 +83,37 @@ test('does not alter an already disabled tray setting or run on another platform
     assert.deepEqual(calls, [check, ['close']]);
     assert.equal(data.size, 0);
 });
+
+test('only skips rendering a native ready button, and restores rendering on stop', () => {
+    const {plugin, emit} = setup();
+    class UpdateButton {
+        props = {mode: 'UPDATE_DOWNLOADED'};
+        doUpdate = () => 'AUTO_UPDATER_QUIT_AND_INSTALL';
+        render() { return this.props.mode === 'UPDATE_MANUALLY' ? 'manual' : 'native'; }
+        forceUpdate() { this.output = this.render(); }
+    }
+    const instance = new UpdateButton();
+    const chrome = {};
+    global.document = {querySelector: () => chrome};
+    BdApi.ReactUtils = {getInternalInstance: () => ({child: {type: UpdateButton, stateNode: instance}})};
+    BdApi.Patcher = {instead(_id, obj, key, callback) {
+        const original = obj[key];
+        obj[key] = function (...args) { return callback(this, args, original.bind(this)); };
+        return () => { obj[key] = original; };
+    }};
+    try {
+        emit('UPDATE_AVAILABLE');
+        assert.equal(instance.render(), 'native');
+        emit('UPDATE_DOWNLOADED');
+        assert.equal(instance.output, null);
+        instance.props.mode = 'UPDATE_MANUALLY';
+        assert.equal(instance.render(), 'manual');
+        instance.props.mode = 'UPDATE_DOWNLOADED';
+        emit('UPDATE_ERROR');
+        assert.equal(instance.output, 'native');
+        emit('UPDATE_DOWNLOADED');
+        plugin.stop();
+        assert.equal(instance.output, 'native');
+        assert.equal(instance.render(), 'native');
+    } finally { delete global.document; }
+});
